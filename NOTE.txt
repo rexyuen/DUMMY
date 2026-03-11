@@ -1,0 +1,890 @@
+可以。下面我直接給你一套 完整、可落地、全英文檔案內容 的方案，包含：
+
+repo-wide guideline
+
+targeted documentation instruction
+
+documentation spec
+
+templates
+
+prompt sequence
+
+flow
+
+inventory skeleton
+
+endpoint skeleton
+
+README skeleton
+
+而我下面的說明會保持用繁體中文，但所有要放進 VS Code / GitHub Copilot 的檔案內容都會是 English。這種分法也符合 VS Code 對 custom instructions、.instructions.md、以及 .prompt.md 的定位：repository instructions 負責長期規則，prompt files 負責可重用的單一任務流程。
+
+建議目錄
+先建立以下結構，這樣最穩定，也最易維護。
+
+text
+.github/
+  copilot-instructions.md
+  instructions/
+    api-documentation.instructions.md
+  prompts/
+    00-api-doc-workflow.prompt.md
+    01-scan-api-landscape.prompt.md
+    02-enrich-dependencies.prompt.md
+    03-generate-endpoint-docs.prompt.md
+    03b-add-test-data-guidance.prompt.md
+    04-compress-endpoint-docs.prompt.md
+    05-validate-docs-consistency.prompt.md
+docs/
+  README.md
+  api-doc-spec.md
+  api-inventory.md
+  integration-inventory.md
+  templates/
+    endpoint-template.md
+  endpoints/
+    README.md
+Flow
+這套 flow 的目標是：先掃描，再補 dependencies，再生成 endpoint docs，再補 test data guidance，最後壓縮與校驗。這比一次過「幫我生成所有文件」更穩，尤其你有 30 個 endpoints、multi-DB、MQ、downstream services、而且沒有原始註釋。
+
+建議順序如下：
+
+Step	Prompt	Target
+0	/00-api-doc-workflow	Start controlled staged workflow and stop between stages.
+1	/01-scan-api-landscape	Discover endpoints and build initial inventories.
+2	/02-enrich-dependencies	Add DB, repository, mapper, SQL style, WHERE columns, downstream, MQ, lookup inputs.
+3	/03-generate-endpoint-docs	Generate per-endpoint Markdown docs and main docs index.
+3b	/03b-add-test-data-guidance	Add test-data acquisition guidance and representative SQL.
+4	/04-compress-endpoint-docs	Reduce verbosity while keeping important maintenance details.
+5	/05-validate-docs-consistency	Check document coverage and consistency.
+使用方法
+你在 VS Code 裡面可以這樣跑：
+
+先把以下所有檔案建立好。
+
+commit 一次 baseline。
+
+開 Copilot Chat，用 Agent mode。
+
+依序執行 prompt：
+
+/00-api-doc-workflow
+
+/01-scan-api-landscape
+
+review
+
+/02-enrich-dependencies
+
+review
+
+/03-generate-endpoint-docs
+
+review
+
+/03b-add-test-data-guidance
+
+review
+
+/04-compress-endpoint-docs
+
+/05-validate-docs-consistency
+
+這樣做是因為 prompt files 是手動觸發的 task unit，而 custom instructions 會自動套用到整個 workspace，所以長期規則和當次任務可以分開管理。
+
+1) .github/copilot-instructions.md
+text
+# Repository-wide Copilot Instructions
+
+## Project context
+This repository is a Spring Boot API and integration service.
+It contains multiple REST endpoints and integrates with downstream HTTP services, messaging systems, and multiple databases such as PostgreSQL and DB2.
+
+## Primary goals
+- Preserve production behavior unless a code change is explicitly requested.
+- Prefer accurate analysis over speculative completion.
+- Keep outputs concise, structured, and easy to review.
+- When documenting behavior, prioritize information that is useful to API consumers, testers, and maintainers.
+
+## Analysis rules
+- Do not invent headers, fields, tables, queue names, SQL, downstream endpoints, or business rules.
+- If information is inferred but not explicit in code, label it as `Inferred`.
+- If information cannot be confirmed, write `Not explicitly found`.
+- Keep class names, method names, field names, endpoint paths, table names, queue names, and configuration keys in their original form.
+
+## Where to inspect
+When analyzing endpoint behavior, inspect relevant files across:
+- controllers
+- services
+- repositories / DAOs / mappers
+- MyBatis XML or SQL mapping files
+- DTOs and validation annotations
+- clients such as Feign, RestTemplate, WebClient, or HTTP wrappers
+- filters, interceptors, and security configuration
+- messaging producers / consumers
+- application configuration files such as `application.yml`, `application.yaml`, `application.properties`, and profile-specific variants
+
+## Documentation rules
+- Documentation outputs must be in English.
+- Prefer Markdown tables for structured request, response, and integration details.
+- Prefer short sections and bullet points over long paragraphs.
+- Avoid repeating the same technical detail in multiple sections unless it improves usability.
+- Keep endpoint documentation compact and scannable.
+
+## Test data guidance rules
+When documenting APIs, include practical guidance for obtaining valid test data whenever request values are used to read database records.
+
+- If a header, path parameter, query parameter, or request body field is used to query data, explain how a tester can obtain a valid value.
+- Prefer SQL examples that help users discover candidate records for testing.
+- Treat these SQL statements as representative test-data discovery queries, not as guaranteed copies of production SQL.
+- If the data can be obtained within the same schema, prefer a single `SELECT` statement, including joins when clearly supported by code structure.
+- If the data spans different schemas or cannot be safely represented in one query, provide step-by-step SQL instead of a cross-schema join.
+- If an input value is derived indirectly, explain the dependency chain briefly.
+- If exact table or column names are uncertain, mark them as `Inferred`.
+- If a test-data query cannot be safely derived, write `Not explicitly found` instead of inventing SQL.
+
+## Safety and change control
+- Do not modify production code unless explicitly asked.
+- For documentation tasks, prefer changes only under `docs/` unless instructed otherwise.
+- If a task requests analysis only, do not refactor, rename, or clean up unrelated files.
+2) .github/instructions/api-documentation.instructions.md
+text
+---
+description: API documentation rules for endpoint and integration analysis tasks
+applyTo: "docs/**/*.md"
+---
+
+# API Documentation Instructions
+
+When generating or updating API documentation for this repository:
+
+## Output scope
+Create or update only documentation files unless explicitly asked to change source code.
+
+## Documentation objectives
+For each endpoint, document:
+- HTTP method
+- path
+- controller method
+- concise purpose
+- request headers that are required, optional, or commonly used
+- path parameters
+- query parameters
+- request body fields
+- response body structure that is clearly visible from code
+- error behavior if clearly visible
+- services involved
+- repositories / DAOs / mappers involved
+- database type involved
+- tables touched if identifiable
+- query method or SQL style used
+- columns used in WHERE clauses if identifiable
+- downstream HTTP endpoints or client methods
+- MQ queues, topics, channels, routing keys, or event names if identifiable
+
+## Evidence rules
+- Do not guess values that cannot be supported by code evidence.
+- If an item is inferred from conventions, wrappers, or surrounding code, mark it as `Inferred`.
+- If an item cannot be found, mark it as `Not explicitly found`.
+
+## Brevity rules
+- Keep each endpoint document concise.
+- Focus on information that helps maintainers trace request flow and integrations quickly.
+- Avoid copying large code fragments.
+- Prefer summaries of behavior over low-value implementation noise.
+
+## Formatting rules
+- Use Markdown headings.
+- Use Markdown tables for headers, parameters, body fields, response fields, integration lists, and test-data guidance.
+- Use bullets for processing flow.
+- Keep summaries to 1-2 sentences.
+
+## Test data guidance
+For each endpoint, add a section named `Test Data Guidance` when request input values are used to read or validate data from a database.
+
+This section should include:
+- which request inputs are suitable for seeding a test
+- how those inputs map to database lookup logic
+- representative SQL that a tester can use to discover valid test records
+- whether the lookup is same-schema or cross-schema
+- any limitations, assumptions, or uncertainty
+
+Rules:
+- If the relevant data is in the same schema, prefer a single `SELECT` statement.
+- If the relevant data is spread across different schemas, provide step-by-step SQL statements instead of a single cross-schema query, unless a cross-schema join is clearly supported and appropriate in the environment.
+- Keep SQL concise and practical for testers.
+- Prefer selecting only useful columns rather than `select *`, unless the exact useful columns are not identifiable.
+- If joins are used, include only joins that are strongly supported by code evidence.
+- If the production code uses repository methods rather than explicit SQL, derive a representative SQL statement only when the table and lookup columns are identifiable.
+- Label uncertain SQL, table names, or columns as `Inferred`.
+3) docs/api-doc-spec.md
+text
+# API Documentation Specification
+
+## Deliverables
+The documentation workflow should maintain the following files:
+
+1. `docs/api-inventory.md`
+2. `docs/integration-inventory.md`
+3. `docs/endpoints/<normalized-endpoint-name>.md`
+4. `docs/README.md`
+
+## Main goals
+- Produce complete but concise API documentation.
+- Help maintainers trace endpoint behavior quickly.
+- Help API consumers understand request and response shape.
+- Help testers obtain valid test data.
+- Help engineers identify database and downstream dependencies.
+
+## General requirements
+- All documentation must be written in English.
+- Keep code identifiers in original form.
+- Avoid unsupported assumptions.
+- Mark uncertain items as `Inferred` or `Not explicitly found`.
+
+## Endpoint document sections
+Each endpoint document should contain:
+
+1. Endpoint
+2. Summary
+3. Controller Mapping
+4. Request
+5. Response
+6. Processing Flow
+7. Database Access
+8. Downstream Integrations
+9. Test Data Guidance
+10. Uncertainties
+
+## Request section
+Include:
+- Method
+- Path
+- Headers
+- Path Parameters
+- Query Parameters
+- Request Body
+
+## Response section
+Include:
+- Success response
+- Error behavior if identifiable
+
+## Database Access section
+Include when identifiable:
+- Database type
+- Service / repository / DAO / mapper
+- Table names
+- Query method or SQL style
+- WHERE clause columns
+
+## Downstream Integrations section
+Include when identifiable:
+- Downstream HTTP service or endpoint
+- MQ queue / topic / routing key / channel / event name
+
+## Test Data Guidance section
+When request input values are used to retrieve or validate database records, include a `Test Data Guidance` section.
+
+This section should include:
+- input fields that can be used to seed a test
+- a short explanation of how the input is used in data lookup
+- representative SQL for discovering valid records
+- same-schema or cross-schema classification
+- limitations or uncertainty
+
+### Same-schema rule
+If the lookup can be reasonably represented within the same schema, prefer one concise `SELECT` statement.
+
+### Cross-schema rule
+If the lookup spans multiple schemas, prefer step-by-step SQL:
+1. Query schema A to obtain the key value.
+2. Use the returned key value to query schema B.
+3. Continue only as far as clearly supported by code evidence.
+
+### SQL safety rule
+The SQL in documentation is for test-data discovery only.
+It must not be presented as the exact production SQL unless that SQL is explicitly present in the codebase.
+
+## Conciseness target
+A typical endpoint document should fit within 1-2 screens unless the endpoint is genuinely complex.
+4) docs/templates/endpoint-template.md
+text
+# <METHOD> <PATH>
+
+## Summary
+<1-2 sentence summary>
+
+## Controller Mapping
+| Item | Value |
+|---|---|
+| Controller | |
+| Method | |
+| Service | |
+
+## Request
+
+### Headers
+| Name | Required | Source | Notes |
+|---|---|---|---|
+|  |  |  |  |
+
+### Path Parameters
+| Name | Type | Required | Notes |
+|---|---|---|---|
+|  |  |  |  |
+
+### Query Parameters
+| Name | Type | Required | Notes |
+|---|---|---|---|
+|  |  |  |  |
+
+### Request Body
+| Field | Type | Required | Notes |
+|---|---|---|---|
+|  |  |  |  |
+
+## Response
+
+### Success
+| Field | Type | Notes |
+|---|---|---|
+|  |  |  |
+
+### Error Behavior
+- Not explicitly found
+
+## Processing Flow
+- Step 1
+- Step 2
+- Step 3
+
+## Database Access
+| Item | Details |
+|---|---|
+| Database Type | |
+| Repository / DAO / Mapper | |
+| Tables | |
+| Query Method / SQL Style | |
+| WHERE Columns | |
+
+## Downstream Integrations
+| Type | Target | Notes |
+|---|---|---|
+| HTTP | | |
+| MQ | | |
+
+## Test Data Guidance
+
+### Input Fields to Seed
+| Input | Location | Lookup Usage | Notes |
+|---|---|---|---|
+|  |  |  |  |
+
+### Lookup Strategy
+- Same schema / Cross schema
+- Brief explanation of how the request input maps to database lookup
+
+### Representative SQL
+```sql
+-- Add a concise test-data discovery query here
+```
+
+### Cross-Schema Steps
+1. Not applicable
+
+### How to Use the Result
+- Describe how to choose a candidate record and use it in the request
+
+### Limitations
+- None
+
+## Uncertainties
+- None
+5) docs/api-inventory.md
+text
+# API Inventory
+
+## Purpose
+This file provides a compact index of all REST endpoints in the repository.
+It is intended to help maintainers quickly identify controller mappings, main service flow, and major integration types before reading detailed endpoint documents.
+
+## Legend
+- `Inferred` = derived from code structure or naming, but not explicitly confirmed
+- `Not explicitly found` = not clearly visible in the codebase at the time of documentation
+
+## Coverage Status
+| Item | Status |
+|---|---|
+| Total endpoints discovered | TBC |
+| Documented endpoint files created | TBC |
+| Last updated | TBC |
+
+## Endpoint Index
+
+| # | Method | Path | Controller Method | Service | Request DTO | Response DTO | Lookup Inputs | DB Types | Test Data Strategy | Downstream HTTP | MQ | Endpoint Doc |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | GET | `/example/path` | `ExampleController.getExample` | `ExampleService` | `Not explicitly found` | `ExampleResponse` | `CUSTOMER_ID` header | `PostgreSQL` | `Same schema single query` | `Yes` | `No` | `docs/endpoints/get-example-path.md` |
+| 2 | POST | `/example/path` | `ExampleController.createExample` | `ExampleService` | `CreateExampleRequest` | `CreateExampleResponse` | `customerSerialNumber` body field | `DB2` | `Cross schema step-by-step` | `No` | `Yes` | `docs/endpoints/post-example-path.md` |
+
+## Notes by Controller
+
+### ExampleController
+- Base path: `/example`
+- Main responsibilities: TBC
+- Related endpoint count: TBC
+
+## Gaps and Follow-ups
+- Confirm undocumented headers from filters, interceptors, or security configuration.
+- Confirm actual database usage for endpoints currently marked `Inferred`.
+- Confirm downstream target paths where only client wrappers are visible.
+- Confirm lookup inputs and representative SQL for test-data guidance.
+6) docs/integration-inventory.md
+text
+# Integration Inventory
+
+## Purpose
+This file provides a cross-endpoint inventory of infrastructure and dependency usage.
+It helps maintainers trace downstream services, messaging components, repositories, mappers, and database access patterns.
+
+## Legend
+- `Inferred` = derived from code structure or naming, but not explicitly confirmed
+- `Not explicitly found` = not clearly visible in the codebase at the time of documentation
+
+## Coverage Status
+| Item | Status |
+|---|---|
+| HTTP clients discovered | TBC |
+| MQ integrations discovered | TBC |
+| Repositories / DAOs / Mappers discovered | TBC |
+| Datasources discovered | TBC |
+| Last updated | TBC |
+
+## Downstream HTTP
+
+| # | Client / Wrapper | Base URL / Service Name | Endpoint Path | Methods Using It | Source Location | Notes |
+|---|---|---|---|---|---|---|
+| 1 | `ExampleFeignClient` | `example-service` | `/api/example` | `ExampleService.getExample` | `src/main/java/...` | `Inferred` |
+| 2 | `ExampleHttpClient` | `Not explicitly found` | `Not explicitly found` | `ExampleService.createExample` | `src/main/java/...` | `Base path not resolved yet` |
+
+## Messaging / MQ
+
+| # | Type | Queue / Topic / Channel | Producer / Consumer | Methods Using It | Source Location | Notes |
+|---|---|---|---|---|---|---|
+| 1 | MQ | `example.queue` | Producer | `ExampleService.createExample` | `src/main/java/...` |  |
+| 2 | MQ | `example.topic` | Consumer | `ExampleListener.handleEvent` | `src/main/java/...` | `Inferred` |
+
+## Repositories / DAOs / Mappers
+
+| # | Component | Type | Database Type | Main Tables | Query Style | Used By | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | `ExampleRepository` | Repository | PostgreSQL | `example_table` | Spring Data derived query | `ExampleService` |  |
+| 2 | `ExampleMapper` | MyBatis Mapper | DB2 | `example_db2_table` | MyBatis XML | `ExampleService` |  |
+
+## Datasources and Config
+
+| # | Datasource Name | Database Type | Configuration Source | Related Components | Notes |
+|---|---|---|---|---|---|
+| 1 | `primaryDataSource` | PostgreSQL | `application.yml` | `ExampleRepository` |  |
+| 2 | `db2DataSource` | DB2 | `application-db2.yml` | `ExampleMapper` | `Inferred` |
+
+## Test Data Lookup Patterns
+
+| # | Endpoint / Flow | Seed Input | Primary Source | Secondary Source | Strategy | Notes |
+|---|---|---|---|---|---|---|
+| 1 | `GET /example/path` | `CUSTOMER_ID` header | `schema.customer_table` | `schema.property_table` | `Same schema single query` |  |
+| 2 | `POST /example/path` | `customerSerialNumber` | `schemaa.customer_table` | `schemab.property_table` | `Cross schema step-by-step` | `Inferred` |
+
+## Shared Technical Patterns
+- Authentication / authorization headers: TBC
+- Correlation / tracing headers: TBC
+- Retry / circuit breaker patterns: TBC
+- Common exception handling: TBC
+
+## Gaps and Follow-ups
+- Resolve client wrapper methods into actual downstream endpoint paths.
+- Confirm queue/topic names where only constants or environment placeholders are visible.
+- Map repositories and mappers to actual datasources where multi-datasource wiring is indirect.
+- Confirm test-data SQL where repository methods are used without explicit SQL definitions.
+7) docs/README.md
+text
+# API Documentation
+
+## Overview
+This directory contains generated documentation for the Spring Boot API and its main integrations.
+The documentation is intended for API consumers, testers, and maintainers who need a concise but traceable view of request handling, database access, downstream dependencies, and valid test-data lookup paths.
+
+## Documentation Structure
+- `api-inventory.md` — compact index of all discovered REST endpoints
+- `integration-inventory.md` — inventory of downstream HTTP, MQ, repositories, mappers, datasources, and test-data lookup patterns
+- `endpoints/` — one Markdown file per endpoint
+- `templates/` — documentation templates used for generation and review
+- `api-doc-spec.md` — documentation scope and formatting rules
+
+## Recommended Reading Order
+1. Read `api-inventory.md` for the endpoint list.
+2. Read `integration-inventory.md` for infrastructure and dependency mapping.
+3. Open the relevant file under `endpoints/` for full per-endpoint details.
+
+## Coverage Status
+| Item | Status |
+|---|---|
+| API inventory | In progress |
+| Integration inventory | In progress |
+| Endpoint documents | In progress |
+| Test data guidance | In progress |
+| Consistency validation | Pending |
+
+## Main Documents
+- [API Inventory](./api-inventory.md)
+- [Integration Inventory](./integration-inventory.md)
+
+## Endpoint Documents
+- `TBC`
+
+## Conventions
+- `Inferred` means the information is derived from code structure or naming but not explicitly confirmed.
+- `Not explicitly found` means the information was not clearly visible in the codebase at the time of documentation.
+- Code identifiers remain in their original form for traceability.
+- Representative SQL is provided for test-data discovery and is not necessarily the exact production SQL unless explicitly found in code.
+
+## Maintenance Notes
+- Prefer updating the inventory files before editing individual endpoint documents.
+- Keep endpoint documents concise and evidence-based.
+- Do not document assumptions as facts.
+- When request inputs drive database lookups, keep the `Test Data Guidance` section practical and easy for testers to use.
+8) docs/endpoints/README.md
+text
+# Endpoint Documents
+
+## Purpose
+This directory contains one Markdown document per REST endpoint.
+
+## Naming Convention
+Use a normalized filename based on HTTP method and path.
+
+Examples:
+- `get-users.md`
+- `get-users-by-id.md`
+- `post-orders.md`
+
+## Expected Content
+Each endpoint document should include:
+- endpoint summary
+- request details
+- response details
+- processing flow
+- database access
+- downstream integrations
+- test data guidance
+- uncertainties
+
+## Status
+| Endpoint | File | Status |
+|---|---|---|
+| `/example/path` | `get-example-path.md` | Draft |
+| `/example/path` | `post-example-path.md` | Draft |
+9) .github/prompts/00-api-doc-workflow.prompt.md
+text
+---
+description: Run the API documentation workflow in controlled stages
+agent: agent
+---
+
+Use the repository and documentation instructions already present in this workspace.
+
+Task:
+Follow the API documentation workflow in controlled stages.
+
+Workflow:
+1. Build the initial API and integration inventory.
+2. Stop and wait for review.
+3. Enrich database and downstream dependency details.
+4. Stop and wait for review.
+5. Generate per-endpoint documentation.
+6. Stop and wait for review.
+7. Add test-data guidance.
+8. Stop and wait for review.
+9. Compress the documentation.
+10. Validate coverage and consistency.
+
+Rules:
+- Do not modify production code.
+- Keep all generated documentation in English.
+- Keep results concise, evidence-based, and review-friendly.
+- If a stage is completed, summarize what changed and stop for review instead of continuing automatically.
+
+Start with stage 1 only.
+10) .github/prompts/01-scan-api-landscape.prompt.md
+text
+---
+description: Scan the repository and build the initial API and integration inventory
+agent: agent
+---
+
+Use the repository instructions in [../copilot-instructions.md](../copilot-instructions.md) and the API documentation specification in [../../docs/api-doc-spec.md](../../docs/api-doc-spec.md).
+
+Task:
+Scan the entire Spring Boot workspace and create the initial documentation inventory.
+
+Objectives:
+1. Identify all REST endpoints exposed by the application.
+2. Identify the main service, repository, DAO, mapper, client, MQ, and datasource connections associated with each endpoint.
+3. Create or update:
+   - `docs/api-inventory.md`
+   - `docs/integration-inventory.md`
+
+Rules:
+- Do not modify production code.
+- Only create or update Markdown documentation files.
+- Write all output in English.
+- Be concise and evidence-based.
+- If an item cannot be confirmed, write `Not explicitly found`.
+- If an item is inferred, write `Inferred`.
+
+Expected content for `docs/api-inventory.md`:
+- HTTP method
+- path
+- controller class and method
+- service class
+- request DTO if identifiable
+- response DTO if identifiable
+- integration types involved, such as PostgreSQL, DB2, MQ, downstream HTTP
+
+Expected content for `docs/integration-inventory.md`:
+- downstream HTTP clients or endpoints
+- MQ queues, topics, routing keys, channels, or event names
+- repositories / DAOs / mappers
+- datasource types and relevant configuration entry points if identifiable
+
+Stop after updating these inventory files.
+Do not generate per-endpoint documentation yet.
+11) .github/prompts/02-enrich-dependencies.prompt.md
+text
+---
+description: Enrich the inventories with database and downstream dependency details
+agent: agent
+---
+
+Use the repository instructions in [../copilot-instructions.md](../copilot-instructions.md), the documentation rules in [../instructions/api-documentation.instructions.md](../instructions/api-documentation.instructions.md), and the specification in [../../docs/api-doc-spec.md](../../docs/api-doc-spec.md).
+
+Task:
+Deepen the analysis of endpoint dependencies and enrich the inventory files.
+
+Inputs:
+- `docs/api-inventory.md`
+- `docs/integration-inventory.md`
+
+Objectives:
+For each endpoint, identify where possible:
+- repository / DAO / mapper involved
+- actual database type used, such as PostgreSQL, DB2, or other
+- query style used, such as Spring Data derived query, JPQL, MyBatis, native SQL, JdbcTemplate, or custom repository implementation
+- columns used in WHERE clauses
+- downstream HTTP endpoints, client methods, or base paths
+- MQ producers, consumers, queues, topics, routing keys, or channels
+- which request inputs are used to retrieve or validate records
+- whether test data can be discovered with a same-schema query or requires cross-schema step-by-step lookup
+
+Rules:
+- Do not modify production code.
+- Only update Markdown documentation.
+- Do not invent table names, SQL details, or downstream endpoints.
+- If evidence is partial, mark the item as `Inferred`.
+- If evidence is missing, mark it as `Not explicitly found`.
+
+Expected result:
+- `docs/api-inventory.md` becomes a more detailed endpoint index.
+- `docs/integration-inventory.md` becomes a clearer dependency map.
+- Inventory files contain enough information to support later `Test Data Guidance` generation, including lookup inputs, table relationships, and same-schema vs cross-schema classification where identifiable.
+
+Stop after updating the inventory files.
+12) .github/prompts/03-generate-endpoint-docs.prompt.md
+text
+---
+description: Generate one documentation file per endpoint based on the inventories
+agent: agent
+---
+
+Use:
+- [../copilot-instructions.md](../copilot-instructions.md)
+- [../instructions/api-documentation.instructions.md](../instructions/api-documentation.instructions.md)
+- [../../docs/api-doc-spec.md](../../docs/api-doc-spec.md)
+- [../../docs/templates/endpoint-template.md](../../docs/templates/endpoint-template.md)
+
+Task:
+Generate one Markdown document per endpoint under `docs/endpoints/`, and create or update `docs/README.md`.
+
+Inputs:
+- `docs/api-inventory.md`
+- `docs/integration-inventory.md`
+
+Requirements:
+For each endpoint document:
+- Use the template structure from `docs/templates/endpoint-template.md`
+- Write in English
+- Keep code identifiers in original form
+- Keep the document concise and scannable
+- Include only evidence-based details
+- Mark uncertain items as `Inferred` or `Not explicitly found`
+
+For each endpoint, document:
+- method
+- path
+- controller mapping
+- concise summary
+- headers that are required, optional, or commonly used
+- path parameters
+- query parameters
+- request body fields
+- response body structure if identifiable
+- error behavior if identifiable
+- processing flow in short bullet points
+- database access, including DB type, repositories / DAOs / mappers, tables, query style, and WHERE columns
+- downstream HTTP and MQ integrations
+- placeholder-ready test data guidance section when lookup evidence exists
+
+Also create or update `docs/README.md` with:
+- a short overview
+- links to `api-inventory.md`
+- links to `integration-inventory.md`
+- links to all endpoint documents
+
+Do not modify production code.
+13) .github/prompts/03b-add-test-data-guidance.prompt.md
+text
+---
+description: Add practical test data guidance and representative SQL to endpoint documentation
+agent: agent
+---
+
+Use:
+- [../copilot-instructions.md](../copilot-instructions.md)
+- [../instructions/api-documentation.instructions.md](../instructions/api-documentation.instructions.md)
+- [../../docs/api-doc-spec.md](../../docs/api-doc-spec.md)
+
+Task:
+Update all endpoint documents under `docs/endpoints/` to include practical `Test Data Guidance`.
+
+Objectives:
+For each endpoint, identify request inputs that are used to retrieve or validate records, such as:
+- headers
+- path parameters
+- query parameters
+- request body fields
+
+For those inputs, add:
+- which input can seed a test
+- how the input maps to the lookup path
+- representative SQL for discovering candidate test records
+- whether the lookup is same-schema or cross-schema
+- step-by-step SQL when cross-schema lookup is more appropriate than a single query
+- a short explanation of how to use the SQL result for testing
+
+Rules:
+- Keep all output in English.
+- Do not modify production code.
+- Do not invent exact production SQL when it is not explicitly present.
+- Prefer concise and practical SQL for testers.
+- If the tables and columns are identifiable and in the same schema, prefer one concise `SELECT`.
+- If the lookup spans multiple schemas, prefer step-by-step SQL statements.
+- Mark uncertain elements as `Inferred`.
+- Use `Not explicitly found` when the lookup path cannot be reliably derived.
+14) .github/prompts/04-compress-endpoint-docs.prompt.md
+text
+---
+description: Compress endpoint documentation while preserving important details
+agent: agent
+---
+
+Use:
+- [../copilot-instructions.md](../copilot-instructions.md)
+- [../instructions/api-documentation.instructions.md](../instructions/api-documentation.instructions.md)
+- [../../docs/api-doc-spec.md](../../docs/api-doc-spec.md)
+
+Task:
+Rewrite the generated endpoint documents in `docs/endpoints/` so they remain complete but become more compact and easier to scan.
+
+Compression goals:
+- Preserve key request, response, database, downstream, and test-data guidance information
+- Remove repetitive wording
+- Keep summaries to 1-2 sentences
+- Keep processing flow short
+- Keep only useful headers, parameters, body fields, integration details, and representative SQL
+- Avoid low-value implementation noise
+- Keep uncertainty labels intact
+
+Rules:
+- Do not remove important dependency tracing information
+- Do not invent missing details
+- Keep all output in English
+- Update only Markdown documentation files
+
+Also update `docs/README.md` if endpoint filenames or summaries need alignment.
+15) .github/prompts/05-validate-docs-consistency.prompt.md
+text
+---
+description: Validate coverage and consistency across all generated API documentation
+agent: agent
+---
+
+Use:
+- [../copilot-instructions.md](../copilot-instructions.md)
+- [../instructions/api-documentation.instructions.md](../instructions/api-documentation.instructions.md)
+- [../../docs/api-doc-spec.md](../../docs/api-doc-spec.md)
+
+Task:
+Validate consistency across:
+- `docs/api-inventory.md`
+- `docs/integration-inventory.md`
+- `docs/endpoints/*.md`
+- `docs/README.md`
+
+Check for:
+1. Every controller endpoint should have documentation.
+2. HTTP method and path should match across all files.
+3. Controller, service, repository, and integration references should be internally consistent.
+4. Database type should be consistent with the code path.
+5. WHERE columns should align with query methods or SQL where identifiable.
+6. Test data guidance should align with documented lookup inputs and database access details.
+7. `docs/README.md` should link to all endpoint documents.
+8. Uncertain items should be clearly labeled as `Inferred` or `Not explicitly found`.
+
+Rules:
+- Fix documentation inconsistencies where possible.
+- Do not modify production code.
+- Keep all output in English.
+- Do not add unsupported technical claims.
+額外建議
+這套已經可以直接用，但若你 repo 特別大，我建議你在第一次跑 /01-scan-api-landscape 之前，先把關鍵目錄打開或加到當前工作上下文，例如 controller, service, repository, mapper, client, config, resources, application*.yml。因為 prompt files 可以提供規則與連結，但 agent 的實際分析仍受 workspace 當前上下文與可見檔案影響。
+
+另外，官方文檔指出 .github/copilot-instructions.md 會自動套用到 workspace 內所有 chat requests，而 .instructions.md 可以用 applyTo 或語意匹配做更具體的動態套用，所以像你這種 API 文檔工作，把通用規則放前者、把文件專屬規則放後者，是更乾淨也更可維護的做法。
+
+最後執行順序
+你現在可以直接照這個次序做：
+
+建立上面全部檔案。
+
+先手動建立空目錄 docs/endpoints/。
+
+commit baseline。
+
+開 VS Code Copilot Chat，切到 Agent mode。
+
+執行 /01-scan-api-landscape。
+​
+
+review inventory 後，再跑 /02-enrich-dependencies。
+​
+
+然後 /03-generate-endpoint-docs。
+​
+
+再跑 /03b-add-test-data-guidance，補你最重視的 test SQL 指引。
+​
+
+最後 /04-compress-endpoint-docs 和 /05-validate-docs-consistency。
+​
+
+如果你要，我下一步可以直接再給你一套 「針對單一 endpoint 深挖」的補充 prompt files，專門處理那些 repository chain 很深、mapper XML 很多、或者 header 來源藏在 interceptor / filter / security config 的困難 endpoint。
